@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice AI Pro - Enhanced</title>
+    <style>
+        :root {
+            --primary: #3b82f6;
+            --active: #ef4444;
+            --busy: #eab308;
+            --speak: #10b981;
+            --bg: #020617;
+            --panel: #1e293b;
+            --text: #f8fafc;
+            --border: rgba(255,255,255,0.1);
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: radial-gradient(circle at center, #1e293b 0%, #000000 100%);
+            color: var(--text);
+            margin: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        #settings-btn {
+            position: absolute;
+            top: 25px;
+            right: 25px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid var(--border);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 50px;
+            cursor: pointer;
+            backdrop-filter: blur(10px);
+            transition: 0.3s;
+            z-index: 50;
+        }
+
+        .orb-wrapper {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .orb {
+            width: 180px;
+            height: 180px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #334155, #0f172a);
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            cursor: pointer;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid var(--border);
+        }
+
+        /* מצבי האורב */
+        .orb.listening { transform: scale(1.1); border-color: var(--active); box-shadow: 0 0 80px rgba(239, 68, 68, 0.4); }
+        .orb.processing { animation: pulse 1.5s infinite; border-color: var(--busy); }
+        .orb.speaking { transform: scale(1.05); border-color: var(--speak); box-shadow: 0 0 80px rgba(16, 185, 129, 0.4); }
+
+        .status-text { margin-top: 40px; font-size: 1.4rem; font-weight: 300; text-align: center; color: #94a3b8; }
+
+        /* מודל הגדרות */
+        .modal-overlay {
+            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+            z-index: 100; justify-content: center; align-items: center; backdrop-filter: blur(5px);
+        }
+        .modal {
+            background: var(--panel); padding: 30px; border-radius: 24px; width: 90%; max-width: 450px;
+            border: 1px solid var(--border); max-height: 85vh; overflow-y: auto;
+        }
+        .input-ui {
+            width: 100%; padding: 12px; background: #0f172a; border: 1px solid #334155;
+            border-radius: 12px; color: white; margin-top: 5px; box-sizing: border-box;
+        }
+        .btn-save { background: var(--primary); color: white; border: none; padding: 15px; border-radius: 12px; width: 100%; cursor: pointer; font-weight: bold; margin-top: 20px; }
+
+        @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.7; transform: scale(0.95); } 100% { opacity: 1; transform: scale(1); } }
+    </style>
+</head>
+<body>
+
+    <button id="settings-btn">⚙️ הגדרות</button>
+
+    <div class="orb-wrapper">
+        <div id="orb" class="orb">
+            <span id="orb-icon" style="font-size: 2rem;">🎙️</span>
+        </div>
+    </div>
+
+    <div id="status" class="status-text">לחץ על העיגול כדי להתחיל</div>
+
+    <div id="modal" class="modal-overlay">
+        <div class="modal">
+            <h2 style="margin-top:0">הגדרות מערכת</h2>
+            <label>OpenAI API Key:</label>
+            <input type="password" id="apiKey" class="input-ui" placeholder="sk-...">
+            
+            <label style="display:block; margin-top:15px;">הנחיית מערכת:</label>
+            <textarea id="sysPrompt" class="input-ui" rows="3"></textarea>
+
+            <label style="display:block; margin-top:15px;">קול:</label>
+            <select id="voiceSelect" class="input-ui"></select>
+
+            <button class="btn-save" onclick="saveData()">שמור וסגור</button>
+        </div>
+    </div>
+
+    <script>
+        // ניהול זיכרון והגדרות
+        const store = {
+            key: localStorage.getItem('f_key') || '',
+            prompt: localStorage.getItem('f_prompt') || 'אתה עוזר קולי אדיב ותמציתי. ענה בעברית.',
+            voiceURI: localStorage.getItem('f_voice') || '',
+            history: []
+        };
+
+        const orb = document.getElementById('orb');
+        const status = document.getElementById('status');
+        const synth = window.speechSynthesis;
+        let recognition;
+        let isActive = false;
+
+        // אתחול זיהוי דיבור
+        function initSpeech() {
+            const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new Speech();
+            recognition.lang = 'he-IL';
+            recognition.continuous = false; // עדיף לדיאלוג טבעי
+
+            recognition.onstart = () => updateUI('listening', 'אני מקשיב...');
+            recognition.onresult = (e) => processInput(e.results[0][0].transcript);
+            recognition.onend = () => { if(isActive) recognition.start(); };
+            recognition.onerror = () => updateUI('idle', 'משהו השתבש...');
+        }
+
+        async function processInput(text) {
+            if(!text) return;
+            recognition.stop();
+            updateUI('processing', 'חושב על תשובה...');
+            
+            store.history.push({role: "user", content: text});
+
+            try {
+                const response = await fetch('https://api.openai.com/v1/chat/completions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${store.key}` },
+                    body: JSON.stringify({
+                        model: "gpt-4o-mini",
+                        messages: [{role: "system", content: store.prompt}, ...store.history.slice(-6)]
+                    })
+                });
+
+                const data = await response.json();
+                const reply = data.choices[0].message.content;
+                store.history.push({role: "assistant", content: reply});
+                speak(reply);
+            } catch (err) {
+                alert("שגיאה בחיבור ל-OpenAI. וודא שהמפתח תקין.");
+                updateUI('idle', 'לחץ להתחלה');
+            }
+        }
+
+        function speak(text) {
+            updateUI('speaking', 'מדבר...');
+            const utterance = new SpeechSynthesisUtterance(text);
+            const voices = synth.getVoices();
+            utterance.voice = voices.find(v => v.voiceURI === store.voiceURI) || voices[0];
+            utterance.onend = () => { if(isActive) updateUI('listening', 'מקשיב...'); };
+            synth.speak(utterance);
+        }
+
+        function updateUI(state, msg) {
+            orb.className = 'orb ' + state;
+            status.innerText = msg;
+            document.getElementById('orb-icon').innerText = state === 'listening' ? '🛑' : '🎙️';
+        }
+
+        orb.onclick = () => {
+            if(!store.key) return toggleModal();
+            isActive = !isActive;
+            if(isActive) {
+                initSpeech();
+                recognition.start();
+            } else {
+                recognition.stop();
+                synth.cancel();
+                updateUI('idle', 'השיחה הופסקה.');
+            }
+        };
+
+        function toggleModal() { document.getElementById('modal').style.display = (document.getElementById('modal').style.display === 'flex') ? 'none' : 'flex'; }
+        
+        function saveData() {
+            localStorage.setItem('f_key', document.getElementById('apiKey').value);
+            localStorage.setItem('f_prompt', document.getElementById('sysPrompt').value);
+            localStorage.setItem('f_voice', document.getElementById('voiceSelect').value);
+            location.reload();
+        }
+
+        // טעינת קולות
+        window.speechSynthesis.onvoiceschanged = () => {
+            const select = document.getElementById('voiceSelect');
+            select.innerHTML = synth.getVoices().map(v => `<option value="${v.voiceURI}">${v.name}</option>`).join('');
+            if(store.voiceURI) select.value = store.voiceURI;
+        };
+        
+        document.getElementById('apiKey').value = store.key;
+        document.getElementById('sysPrompt').value = store.prompt;
+        document.getElementById('settings-btn').onclick = toggleModal;
+    </script>
+</body>
+</html>
